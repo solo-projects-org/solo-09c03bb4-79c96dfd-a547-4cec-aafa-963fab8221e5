@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>光伏抵扣规则切换月核对台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark">☀</span>
+      <div>
+        <h1>光伏抵扣规则切换月核对台</h1>
+        <p class="subtitle">用抄表（取电量 / 上网量）与遗留账单，反推 12 个月 → 3 个月有效期规则的唯一切换月</p>
+      </div>
+    </div>
+    <div class="rule-badges">
+      <span class="badge">有效期含产生当月</span>
+      <span class="badge">抵扣优先用最早到期批次</span>
+      <span class="badge">账单整批事务写入</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <!-- 账户栏 -->
+  <section class="card account-bar">
+    <label class="field">
+      <span class="field-label">核对账户</span>
+      <input id="account-input" type="text" value="demo" maxlength="64" autocomplete="off" placeholder="账户标识，如 park-a">
+    </label>
+    <button id="btn-query" class="btn btn-primary">查询核对结果</button>
+    <div id="account-chips" class="account-chips" aria-label="已有账户"></div>
+    <div class="spacer"></div>
+    <button id="btn-reset" class="btn btn-ghost danger">重置本账户数据</button>
+  </section>
+
+  <div class="layout">
+    <!-- 左：录入 -->
+    <div class="col-input">
+      <section class="card">
+        <h2><span class="step">1</span>上传连续月份抄表 CSV</h2>
+        <p class="hint">
+          列：<code>月份,取电量,上网量</code>（非负整数千瓦时；支持中英文表头与无表头纯行）。
+          月份必须严格连续，首月前视为无余电。重复上传同一账户将整段替换抄表并重新核对。
+        </p>
+        <div class="row">
+          <input id="meter-file" type="file" accept=".csv,text/csv">
+          <button id="btn-meter-upload" class="btn btn-primary">上传抄表并核对</button>
+        </div>
+        <div class="row links">
+          <a href="/samples/meter" download="meter_sample.csv">⬇ 下载样例抄表 CSV</a>
+          <button id="btn-sample-ok" class="btn btn-sample">⚡ 一键载入样例（可解：切换月 2024-07）</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span class="step">2</span>分批补报 / 更正账单应付电量</h2>
+        <p class="hint">
+          每行 <code>月份,应付电量</code>（非负整数 kWh），也可直接粘贴带表头 CSV 或选择文件。
+          同月已有账单时本批即为<b>更正</b>（旧单留痕）；整批校验、整批写入、整批重算，任一失败全部回滚。
+          合法但矛盾的账单照样入库。
+        </p>
+        <textarea id="bill-textarea" rows="6" spellcheck="false"
+          placeholder="2024-01,100&#10;2024-02,105&#10;2024-03,0&#10;……&#10;（或粘贴 月份,应付电量 表头 CSV）"></textarea>
+        <div class="row">
+          <input id="bill-file" type="file" accept=".csv,text/csv">
+          <button id="btn-bill-submit" class="btn btn-primary">整批提交账单</button>
+        </div>
+        <div class="row links">
+          <a href="/samples/bills_ok" download="bills_sample_ok.csv">⬇ 可解样例账单</a>
+          <a href="/samples/bills_conflict" download="bills_sample_conflict.csv">⬇ 矛盾样例账单</a>
+          <button id="btn-sample-conflict" class="btn btn-sample warn">⚠ 一键载入矛盾样例（无解）</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span class="step">3</span>按月撤回账单</h2>
+        <p class="hint">撤回后该月账单不再参与核对，记录保留在历史中；缺账单的月份仍按结转规则模拟。</p>
+        <div class="row">
+          <input id="withdraw-month" type="month">
+          <button id="btn-withdraw" class="btn btn-danger">撤回该月有效账单</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <details>
+          <summary class="details-title">核对规则与算法说明</summary>
+          <div class="rules-doc">
+            <ol>
+              <li>候选切换月为抄表序列中的每个月 <code>s</code>：产生月 <code>i &lt; s</code> 的上网量按 <b>12 个月</b>有效期，<code>i ≥ s</code> 按 <b>3 个月</b>有效期；有效期含产生当月（12 个月批次到期月 = 产生月 +11，3 个月 = +2）。</li>
+              <li>每月先把当月上网量加入额度批次，再按<b>到期月最早优先</b>（同到期按产生先后）抵扣当月取电量；未用完的额度结转，到期批次失效。</li>
+              <li>某月计算应付 <code>due = 取电量 − 实际抵扣量</code>（抵扣不超过当月取电量），与该月有效账单的应付电量逐分比较。</li>
+              <li>能同时匹配全部在抄表月份内账单的候选月即为答案，全部列出。</li>
+              <li>若无解，按账单月份顺序逐张收窄候选集，第一张使候选集为空的账单即为<b>关键账单</b>，并给出它所排除候选的计算应付值。</li>
+              <li>超出抄表月份范围的账单无法模拟，单独列为“范围外账单”，不参与排除。</li>
+            </ol>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <!-- 右：结果 -->
+    <div class="col-result">
+      <section class="card result-card" id="result-card">
+        <div class="result-head">
+          <h2>核对结果</h2>
+          <span id="result-meta" class="result-meta"></span>
+        </div>
+        <div id="result-banner" class="banner banner-empty">
+          尚未加载抄表数据。请先上传 CSV，或点击「一键载入样例」体验完整流程。
+        </div>
+        <div id="critical-box"></div>
+        <div id="candidate-block" class="candidate-block" hidden>
+          <h3>兼容全部账单的切换月</h3>
+          <div id="candidate-chips" class="chips"></div>
+        </div>
+        <div id="walk-block" class="walk-block" hidden>
+          <h3>按月份顺序的候选收窄过程</h3>
+          <div class="table-scroll">
+            <table id="walk-table" class="data-table compact"></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="matrix-card" hidden>
+        <h2>候选 × 账单 核对矩阵</h2>
+        <p class="hint">单元格为该候选下该月的<b>计算应付电量</b>；<span class="ok-text">✓</span> 与账单一致，<span class="bad-text">✗</span> 不一致。绿色列即全部账单都能对上的切换月；点击表头可在下方查看该候选的逐月抵扣明细。</p>
+        <div class="table-scroll matrix-scroll">
+          <table id="matrix-table" class="data-table matrix-table"></table>
+        </div>
+      </section>
+
+      <section class="card" id="detail-card" hidden>
+        <h2>逐月抵扣明细</h2>
+        <div class="row detail-select-row">
+          <label class="field-inline">
+            查看候选切换月：
+            <select id="detail-candidate"></select>
+          </label>
+          <span id="detail-legend" class="hint"></span>
+        </div>
+        <div class="table-scroll">
+          <table id="detail-table" class="data-table"></table>
+        </div>
+      </section>
+
+      <section class="card" id="meters-card" hidden>
+        <h2>抄表数据</h2>
+        <div class="table-scroll">
+          <table id="meters-table" class="data-table"></table>
+        </div>
+      </section>
+
+      <section class="card" id="bills-card" hidden>
+        <h2>当前有效账单与历史</h2>
+        <div class="table-scroll">
+          <table id="bills-table" class="data-table"></table>
+        </div>
+        <details class="history-details">
+          <summary class="details-title">查看账单流水（补报 / 更正 / 撤回留痕）</summary>
+          <div class="table-scroll">
+            <table id="history-table" class="data-table compact"></table>
+          </div>
+        </details>
+      </section>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <span>Flask + SQLite · 数据保存在服务端 <code>recon.db</code> · Docker Compose 一键启动</span>
+  </footer>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+services:
+  pv-recon:
+    build: .
+    image: pv-recon:latest
+    container_name: pv-recon
+    ports:
+      - "8000:8000"
+    environment:
+      # SQLite 数据库放在命名卷中，容器重建后账单与结果不丢
+      DB_PATH: /data/recon.db
+      TZ: Asia/Shanghai
+    volumes:
+      - recon-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 5
+
+volumes:
+  recon-data:
